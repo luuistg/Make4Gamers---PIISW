@@ -15,9 +15,9 @@ export {
   getAuthenticatedUser,
   subscribeToAuthState,
 } from "./services/auth.service";
-export { createMatch, getActiveMatch } from "./services/matches.service";
+export { createMatch, getActiveMatch, endMatch } from "./services/matches.service";
 export type { ActiveMatch } from "./services/matches.service";
-export { getUserGameScore } from "./services/scores.service";
+export { getUserGameScore, saveGameScore } from "./services/scores.service";
 export { registrarPuntos } from "./services/ranking.service";
 export {
   getAccountProfile,

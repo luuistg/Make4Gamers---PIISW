@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { getCurrentUserId } from "../repositories/auth.repository";
-import { findActiveMatch, insertMatch } from "../repositories/matches.repository";
+import { findActiveMatch, insertMatch, updateMatchStatus } from "../repositories/matches.repository";
 export type { ActiveMatch } from "../repositories/matches.repository";
 
 type CreateMatchInput = {
@@ -25,4 +25,11 @@ export async function getActiveMatch(
   const userId = await getCurrentUserId(client);
   if (!userId) return null;
   return findActiveMatch(client, gameId, userId);
+}
+
+export async function endMatch(
+  client: SupabaseClient,
+  matchId: string,
+): Promise<void> {
+  return updateMatchStatus(client, matchId, "ended");
 }

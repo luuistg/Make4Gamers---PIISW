@@ -26,24 +26,38 @@ export async function findActiveMatch(
   return data ?? null;
 }
 
+export async function updateMatchStatus(
+  client: SupabaseClient,
+  matchId: string,
+  newStatus: string,
+): Promise<void> {
+  const { error } = await client
+    .from("matches")
+    .update({ status: newStatus, updated_at: new Date().toISOString() })
+    .eq("id", matchId);
+
+  if (error) throw new Error(error.message);
+}
+
 export async function insertMatch(
   client: SupabaseClient,
   input: { gameId: string; userId: string; sessionTimerSeconds?: number | null },
 ): Promise<string> {
 
-  // Prevención de duplicados: buscar si el usuario es player_1 o player_2 en una partida en progreso
+  // Prevención de duplicados: buscar si el usuario ya tiene un match en progreso PARA ESTE JUEGO
   const { data: existingMatch, error: checkError } = await client
     .from("matches")
-    .select("id")
+    .select("id, status")
     .eq("game_id", input.gameId)
+    .eq("player_1", input.userId)
     .eq("status", "in_progress")
-    .or(`player_1.eq.${input.userId},player_2.eq.${input.userId}`)
     .order("created_at", { ascending: false })
     .limit(1)
     .maybeSingle();
 
   if (!checkError && existingMatch?.id) {
     // Ya existe un match en progreso para este usuario y juego
+    console.log("[insertMatch] Match en progreso ya existe:", existingMatch.id);
     return existingMatch.id as string;
   }
 

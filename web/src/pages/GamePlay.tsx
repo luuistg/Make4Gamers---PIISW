@@ -6,6 +6,9 @@ import { useTranslation } from "react-i18next";
 import { getGameById, type Game } from "../features/games/services/getGameById.service";
 import { getAuthenticatedUserId } from "../features/auth/services/auth.service";
 import { supabase } from '../supabase';
+import { createMatch } from "../features/gameplay/services/createMatch.service";
+import { endMatch } from "../features/gameplay/services/endMatch.service";
+import { saveGameScore } from "../features/gameplay/services/saveGameScore.service";
 
 import GameViewport from "../features/gameplay/components/GameViewport";
 import GameplaySidebar from "../features/gameplay/components/GameplaySidebar";
@@ -37,6 +40,7 @@ export default function Gameplay() {
   const [startingSession, setStartingSession] = useState<boolean>(false);
 
   const [iframeMatchId, setIframeMatchId] = useState<string | null>(null);
+  const [processedMatches, setProcessedMatches] = useState<Set<string>>(new Set());
 
   const { match, loading: matchLoading } = useActiveMatch(id ?? null, userId);
   const lastPlayedStatus = useLastPlayed(userId, id ?? null);
@@ -167,13 +171,67 @@ export default function Gameplay() {
       const msg = event.data;
       if (!msg) return;
       if (msg.type === "MATCH_CREATED" && typeof msg.matchId === "string") {
-        console.log("[GamePlay] match_id recibido del juego:", msg.matchId);
+        console.log("[GamePlay] ✅ MATCH_CREATED - match_id recibido del juego:", msg.matchId);
         setIframeMatchId(msg.matchId);
+      }
+      if (msg.type === "GAME_ENDED" && typeof msg.matchId === "string") {
+        // Prevenir duplicados: solo procesar una vez por matchId
+        if (processedMatches.has(msg.matchId)) {
+          console.log("[GamePlay] ⏭️  GAME_ENDED ya procesado para matchId:", msg.matchId);
+          return;
+        }
+        
+        console.log("[GamePlay] ✅ GAME_ENDED - matchId:", msg.matchId, "score:", msg.score);
+        
+        // Marcar como procesado
+        setProcessedMatches(prev => new Set(prev).add(msg.matchId));
+        
+        // Terminar la partida
+        endMatch(msg.matchId)
+          .then(() => {
+            console.log("[GamePlay] ✅ Match terminado en BD");
+            
+            // Si hay score, guardarlo
+            if (typeof msg.score === "number" && userId && id) {
+              return saveGameScore(userId, id, msg.score);
+            }
+          })
+          .then(() => {
+            console.log("[GamePlay] ✅ Score guardado");
+          })
+          .catch((error) => {
+            console.error("[GamePlay] ❌ Error al procesar GAME_ENDED:", error);
+          });
       }
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, []);
+  }, [userId, id, processedMatches]);
+
+  useEffect(() => {
+    if (!matchId) return;
+
+    const handleBeforeUnload = () => {
+      // Auto-end match si el usuario se va
+      console.log("[GamePlay] 🔄 beforeunload - Terminando partida automáticamente");
+      endMatch(matchId).catch((error) => {
+        console.error("[GamePlay] ❌ Error en beforeunload:", error);
+      });
+    };
+
+    window.addEventListener("beforeunload", handleBeforeUnload);
+
+    return () => {
+      window.removeEventListener("beforeunload", handleBeforeUnload);
+      // También terminar al desmontar el componente
+      if (matchId && !timerExpired) {
+        console.log("[GamePlay] 🔄 Desmontando - Terminando partida");
+        endMatch(matchId).catch((error) => {
+          console.error("[GamePlay] ❌ Error al desmontar:", error);
+        });
+      }
+    };
+  }, [matchId, timerExpired]);
 
   useEffect(() => {
     if (!timerActive || sessionTimerEndsAtMs == null) return;
@@ -208,6 +266,19 @@ export default function Gameplay() {
 
     setStartingSession(true);
     setTimerExpired(false);
+
+    try {
+      // Crear la partida
+      console.log("[GamePlay] 📝 Creando partida...");
+      const matchId = await createMatch({ 
+        gameId: game.id, 
+        sessionTimerSeconds: normalizedSeconds 
+      });
+      console.log("[GamePlay] ✅ Partida creada con ID:", matchId);
+      setIframeMatchId(matchId);
+    } catch (error) {
+      console.error("[GamePlay] ❌ Error al crear partida:", error);
+    }
 
     const resolvedPlayerName = userId || "anonimo";
     setPlayerName(resolvedPlayerName);
