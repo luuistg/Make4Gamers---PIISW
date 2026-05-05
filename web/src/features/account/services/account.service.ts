@@ -135,31 +135,35 @@ export async function getUserDetailedStats(userId: string) {
       .select('score, created_at, game:games(title)')
       .eq('user_id', userId);
 
-
+    // Query matches completadas (status = 'ended')
     const { data: matchesDataRaw } = await supabase
       .from('matches')
-      .select('created_at, game:games(title), game_id')
+      .select('id, created_at, game:games(title), game_id, status')
+      .eq('status', 'ended')
       .or(`player_1.eq.${userId},player_2.eq.${userId}`);
 
     const scoreData: any[] = scoreDataRaw || [];
-    const matchesData: any[] = matchesDataRaw || [];
+    let matchesData: any[] = matchesDataRaw || [];
 
-    // Eliminar duplicados: solo una partida por usuario, juego y día
-    const uniqueMatchesMap = new Map();
-    matchesData.forEach(match => {
-      const date = new Date(match.created_at).toISOString().slice(0, 10);
-      const key = `${match.game_id}_${date}`;
-      if (!uniqueMatchesMap.has(key)) {
-        uniqueMatchesMap.set(key, match);
+    // Filtrar duplicados si los hay (por si acaso)
+    const uniqueMatchIds = new Set<string>();
+    matchesData = matchesData.filter(match => {
+      if (uniqueMatchIds.has(match.id)) {
+        console.warn("[Stats] Duplicado detectado:", match.id);
+        return false;
       }
+      uniqueMatchIds.add(match.id);
+      return true;
     });
-    const uniqueMatches = Array.from(uniqueMatchesMap.values());
+
+    // NO deduplicar: contar TODAS las partidas jugadas, incluso múltiples en el mismo día
+    const allMatches = matchesData;
 
     const gameMap: Record<string, GameStat> = {};
 
     
 
-    uniqueMatches.forEach(match => {
+    allMatches.forEach(match => {
       const rawTitle = Array.isArray(match.game) ? match.game[0]?.title : match.game?.title;
       const title = rawTitle || 'Desconocido';
 
@@ -197,7 +201,7 @@ export async function getUserDetailedStats(userId: string) {
     const monthlyCounts: Record<string, number> = {};
 
 
-    uniqueMatches.forEach(match => {
+    allMatches.forEach(match => {
       const date = new Date(match.created_at);
       const dayKey = date.toISOString().slice(0, 10);
       const weekKey = getWeekKey(date);
@@ -240,7 +244,7 @@ export async function getUserDetailedStats(userId: string) {
     });
 
 
-    const historyData = uniqueMatches
+    const historyData = allMatches
       .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()) 
       .slice(0, 8) 
       .map(match => {
@@ -253,7 +257,7 @@ export async function getUserDetailedStats(userId: string) {
         };
       });
 
-    const totalMatches = uniqueMatches.length; 
+    const totalMatches = allMatches.length; 
     const highestScore = scoreData.length > 0 ? Math.max(...scoreData.map(s => s.score)) : 0;
     const totalUsersQuery = await supabase.from('profiles').select('id', { count: 'exact', head: true });
     const totalUsers = totalUsersQuery.count ?? 0;
