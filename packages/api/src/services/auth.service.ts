@@ -14,6 +14,7 @@ import {
   signInWithPassword,
   signOut,
   signUpWithPassword,
+  updateCurrentUserMetadata,
   updatePassword as updateUserPassword,
   verifyOtpRecoveryToken,
 } from "../repositories/auth.repository";
@@ -42,6 +43,12 @@ export function requestPasswordReset(client: SupabaseClient, email: string, redi
   return sendPasswordResetEmail(client, email, redirectTo);
 }
 
+export function updateAuthenticatedUserMetadata(
+  client: SupabaseClient,
+  data: Record<string, unknown>,
+) {
+  return updateCurrentUserMetadata(client, data);
+}
 export function recoverSessionWithOtpToken(
   client: SupabaseClient,
   tokenHash: string,
