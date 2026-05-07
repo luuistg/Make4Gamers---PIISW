@@ -56,7 +56,6 @@ export function updateCurrentUserMetadata(
 ) {
   return client.auth.updateUser({ data });
 }
-
 export function verifyOtpRecoveryToken(
   client: SupabaseClient,
   tokenHash: string,

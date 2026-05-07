@@ -49,7 +49,6 @@ export function updateAuthenticatedUserMetadata(
 ) {
   return updateCurrentUserMetadata(client, data);
 }
-
 export function recoverSessionWithOtpToken(
   client: SupabaseClient,
   tokenHash: string,
