@@ -57,19 +57,48 @@ async function loadMatchWithPlayers(matchRow: RawMatch): Promise<ActiveMatchData
   };
 }
 
+async function fetchMatchById(
+  matchId: string,
+  userId: string,
+): Promise<ActiveMatchData | null> {
+  const { data: match, error } = await supabase
+    .from("matches")
+    .select("*")
+    .eq("id", matchId)
+    .maybeSingle();
+
+  if (error) {
+    console.error("[useActiveMatch] Error cargando match por id:", error.message);
+    return null;
+  }
+
+  if (!match) return null;
+
+  // Validar que el usuario pertenece a la partida
+  const playerIds = extractPlayerIds(match as RawMatch);
+  if (!playerIds.includes(userId)) {
+    console.warn("[useActiveMatch] El usuario no pertenece a la partida solicitada");
+    return null;
+  }
+
+  return loadMatchWithPlayers(match as RawMatch);
+}
+
 async function fetchActiveMatch(
   gameId: string,
   userId: string,
 ): Promise<ActiveMatchData | null> {
-  // Filtramos solo por player_1/player_2 (columnas garantizadas).
-  // select("*") recoge también player_3, player_4… si existen en la tabla.
-  const orFilter = `player_1.eq.${userId},player_2.eq.${userId}`;
+  // Soportamos hasta player_4. Solo buscamos partidas con status="new":
+  // si no hay ninguna recién creada, la página debe arrancar limpia.
+  // Las partidas in_progress se reanudan vía la URL /game/:id/:matchId
+  // o cuando el iframe emite MATCH_STARTED al arrancar.
+  const orFilter = `player_1.eq.${userId},player_2.eq.${userId},player_3.eq.${userId},player_4.eq.${userId}`;
 
   const { data: match, error } = await supabase
     .from("matches")
     .select("*")
     .eq("game_id", gameId)
-    .eq("status", "in_progress")
+    .eq("status", "new")
     .or(orFilter)
     .order("created_at", { ascending: false })
     .limit(1)
@@ -80,55 +109,61 @@ async function fetchActiveMatch(
     return null;
   }
 
-  if (match) return loadMatchWithPlayers(match as RawMatch);
-
-  // Fallback: la partida fue creada por el juego con su propio game_id
-  const { data: fallbackMatch, error: fallbackError } = await supabase
-    .from("matches")
-    .select("*")
-    .eq("status", "in_progress")
-    .or(orFilter)
-    .order("created_at", { ascending: false })
-    .limit(1)
-    .maybeSingle();
-
-  if (fallbackError) {
-    console.error("[useActiveMatch] Error en fallback:", fallbackError.message);
-    return null;
-  }
-
-  if (!fallbackMatch) return null;
-  return loadMatchWithPlayers(fallbackMatch as RawMatch);
+  if (!match) return null;
+  return loadMatchWithPlayers(match as RawMatch);
 }
 
 export function useActiveMatch(
   gameId: string | null,
   userId: string | null,
+  forcedMatchId: string | null = null,
 ) {
   const [match, setMatch] = useState<ActiveMatchData | null>(null);
   const [loading, setLoading] = useState(false);
   const gameIdRef = useRef(gameId);
   const userIdRef = useRef(userId);
+  const forcedMatchIdRef = useRef(forcedMatchId);
+  // ID del match que estamos trackeando en modo heurístico. Una vez detectado
+  // (vía fetch inicial o INSERT con status="new"), aceptamos cualquier UPDATE
+  // posterior sobre él — incluso cuando pasa a "in_progress" o "finished" —
+  // para no perder los datos de la partida.
+  const trackedMatchIdRef = useRef<string | null>(null);
   gameIdRef.current = gameId;
   userIdRef.current = userId;
+  forcedMatchIdRef.current = forcedMatchId;
 
   useEffect(() => {
-    if (!gameId || !userId) return;
+    if (!userId) return;
+    if (!forcedMatchId && !gameId) return;
 
     let isMounted = true;
     setLoading(true);
+    trackedMatchIdRef.current = null;
 
-    fetchActiveMatch(gameId, userId)
+    const loader = forcedMatchId
+      ? fetchMatchById(forcedMatchId, userId)
+      : fetchActiveMatch(gameId as string, userId);
+
+    loader
       .then((data) => {
-        if (isMounted) setMatch(data);
+        if (!isMounted) return;
+        setMatch(data);
+        // En modo heurístico, si el fetch inicial encontró un match, lo trackeamos
+        if (data && !forcedMatchId) {
+          trackedMatchIdRef.current = data.id;
+        }
       })
       .catch(console.error)
       .finally(() => {
         if (isMounted) setLoading(false);
       });
 
+    const channelKey = forcedMatchId
+      ? `active-match-id-${forcedMatchId}`
+      : `active-match-${gameId}-${userId}`;
+
     const channel = supabase
-      .channel(`active-match-${gameId}-${userId}`)
+      .channel(channelKey)
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "matches" },
@@ -136,19 +171,53 @@ export function useActiveMatch(
           const row = (payload.new ?? payload.old) as RawMatch | null;
           if (!row) return;
 
-          const currentGameId = gameIdRef.current;
           const currentUserId = userIdRef.current;
+          const currentForcedId = forcedMatchIdRef.current;
+          const currentGameId = gameIdRef.current;
+          const eventType = payload.eventType;
 
-          if (row.game_id !== currentGameId) return;
-
-          const playerIds = extractPlayerIds(row);
-          if (!playerIds.includes(currentUserId)) return;
-
-          if (row.status === "in_progress") {
+          // ===== MODO FORZADO (path /game/:id/:matchId) =====
+          // Solo nos importa el match concreto, en cualquier estado.
+          if (currentForcedId) {
+            if (row.id !== currentForcedId) return;
+            const playerIds = extractPlayerIds(row);
+            if (!playerIds.includes(currentUserId)) return;
             loadMatchWithPlayers(row)
               .then((data) => { if (isMounted) setMatch(data); })
               .catch(console.error);
-          } else {
+            return;
+          }
+
+          // ===== MODO HEURÍSTICO (path /game/:id) =====
+          if (row.game_id !== currentGameId) return;
+          const playerIds = extractPlayerIds(row);
+          if (!playerIds.includes(currentUserId)) return;
+
+          // INSERT: match recién creado. Si tiene status="new" y soy jugador,
+          // lo empezamos a trackear y cargamos sus datos.
+          if (eventType === "INSERT") {
+            if (row.status !== "new") return;
+            trackedMatchIdRef.current = row.id;
+            loadMatchWithPlayers(row)
+              .then((data) => { if (isMounted) setMatch(data); })
+              .catch(console.error);
+            return;
+          }
+
+          // UPDATE: solo procesamos updates del match que ya estamos trackeando.
+          // Esto preserva los datos cuando el status pasa de "new" → "in_progress"
+          // → "finished" sin perder los datos cargados.
+          if (eventType === "UPDATE") {
+            if (row.id !== trackedMatchIdRef.current) return;
+            loadMatchWithPlayers(row)
+              .then((data) => { if (isMounted) setMatch(data); })
+              .catch(console.error);
+            return;
+          }
+
+          // DELETE: si borran el match que trackeamos, limpiamos
+          if (eventType === "DELETE" && row.id === trackedMatchIdRef.current) {
+            trackedMatchIdRef.current = null;
             if (isMounted) setMatch(null);
           }
         },
@@ -159,7 +228,7 @@ export function useActiveMatch(
       isMounted = false;
       void supabase.removeChannel(channel);
     };
-  }, [gameId, userId]);
+  }, [gameId, userId, forcedMatchId]);
 
   return { match, loading };
 }
