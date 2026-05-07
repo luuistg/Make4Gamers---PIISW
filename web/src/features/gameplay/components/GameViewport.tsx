@@ -8,15 +8,19 @@ type Props = {
 export default function GameViewport({
   src,
   title,
+  ratio = "4:3",
   className = "",
 }: Props) {
   return (
-    <div className={`relative h-full w-full overflow-hidden bg-black ${className}`}>
+    <div
+      className={`relative w-full h-full ${className}`}
+      style={{ aspectRatio: ratio }}
+    >
       <iframe
-        title={title}
         src={src}
-        allow="fullscreen"
-        className="absolute inset-0 h-full w-full border-0 bg-black"
+        title={title}
+        className="absolute inset-0 w-full h-full border-0"
+        allowFullScreen
       />
     </div>
   );

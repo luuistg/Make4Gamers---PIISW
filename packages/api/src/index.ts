@@ -17,14 +17,34 @@ export {
   loginWithGoogle,
   requestPasswordReset,
   updateAuthenticatedUserMetadata,
+  recoverSessionWithOtpToken,
+  recoverSessionWithTokens,
+  updatePassword,
+  verifyCurrentPassword,
   logout,
   getAuthenticatedUserId,
   getAuthenticatedUser,
   subscribeToAuthState,
 } from "./services/auth.service";
-export { createMatch } from "./services/matches.service";
+export { createMatch, getActiveMatch } from "./services/matches.service";
+export type { ActiveMatch } from "./services/matches.service";
 export { getUserGameScore } from "./services/scores.service";
 export { registrarPuntos } from "./services/ranking.service";
+export {
+  getAccountProfile,
+  updateAccountProfile,
+  getAccountRecentGames,
+  getAccountFriends,
+} from "./services/account.service";
+export {
+  reportUser,
+  searchReportableUsers,
+  reportGame,
+  searchReportableGames,
+  getUserReports,
+  getUserGameReports,
+} from "./services/reports.service";
+export { createSupportTicket, getUserSupportTickets } from "./services/tickets.service";
 
 export type { Game } from "./types/game";
 export type {
@@ -41,3 +61,6 @@ export type {
   RegisterGamePlaytimeStatus,
   UserGameplayStat,
 } from "./types/gameplay-stat";
+export type { AccountProfile, AccountRecentGame, AccountFriend } from "./types/account";
+export type { ReportableUser, ReportableGame, UserReport, GameReport } from "./services/reports.service";
+export type { CreateSupportTicketInput, CreateSupportTicketResult, SupportTicket } from "./services/tickets.service";

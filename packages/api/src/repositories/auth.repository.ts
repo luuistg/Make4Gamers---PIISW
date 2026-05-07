@@ -1,5 +1,6 @@
 import type {
   AuthChangeEvent,
+  EmailOtpType,
   Session,
   SupabaseClient,
   User,
@@ -54,6 +55,29 @@ export function updateCurrentUserMetadata(
   data: Record<string, unknown>,
 ) {
   return client.auth.updateUser({ data });
+}
+
+export function verifyOtpRecoveryToken(
+  client: SupabaseClient,
+  tokenHash: string,
+  type: EmailOtpType = "recovery",
+) {
+  return client.auth.verifyOtp({ token_hash: tokenHash, type });
+}
+
+export function setSessionFromRecoveryTokens(
+  client: SupabaseClient,
+  accessToken: string,
+  refreshToken: string,
+) {
+  return client.auth.setSession({
+    access_token: accessToken,
+    refresh_token: refreshToken,
+  });
+}
+
+export function updatePassword(client: SupabaseClient, newPassword: string) {
+  return client.auth.updateUser({ password: newPassword });
 }
 
 export function signOut(client: SupabaseClient) {
